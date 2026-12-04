@@ -1,0 +1,83 @@
+#!/usr/bin/env python
+
+import json
+import subprocess
+import sys
+
+
+def git(*args, input_bytes=None):
+    return subprocess.run(
+        ["git", *args],
+        input=input_bytes,
+        capture_output=True,
+        check=True,
+    ).stdout
+
+
+def staged_notebooks():
+    out = git(
+        "diff", "--cached", "--name-only", "-z",
+        "--diff-filter=ACMR", "--", "*.ipynb",
+    )
+    return [p for p in out.decode("utf-8", "surrogateescape").split("\0") if p]
+
+
+def strip_outputs(raw):
+    """Return cleaned notebook bytes, or None when nothing needed clearing."""
+    nb = json.loads(raw)
+    changed = False
+    for cell in nb.get("cells", []):
+        if cell.get("cell_type") != "code":
+            continue
+        if cell.get("outputs"):
+            cell["outputs"] = []
+            changed = True
+        if cell.get("execution_count") is not None:
+            cell["execution_count"] = None
+            changed = True
+    if not changed:
+        return None
+    return (json.dumps(nb, indent=1, ensure_ascii=False) + "\n").encode("utf-8")
+
+
+def index_mode(path):
+    mode = git("ls-files", "-s", "--", path).split(b" ", 1)[0]
+    return mode.decode() or "100644"
+
+
+def main():
+    cleaned = []
+    for path in staged_notebooks():
+        try:
+            raw = git("cat-file", "blob", ":" + path)
+        except subprocess.CalledProcessError:
+            continue
+        try:
+            new = strip_outputs(raw)
+        except (ValueError, AttributeError) as exc:
+            print(
+                f"pre-commit: cannot parse {path}: {exc}; leaving it untouched",
+                file=sys.stderr,
+            )
+            continue
+        if new is None:
+            continue
+        sha = git("hash-object", "-w", "--stdin", input_bytes=new).decode().strip()
+        git("update-index", "--add", "--cacheinfo", f"{index_mode(path)},{sha},{path}")
+        try:
+            with open(path, "rb") as fh:
+                on_disk = fh.read()
+        except OSError:
+            on_disk = None
+        if on_disk != new:
+            with open(path, "wb") as fh:
+                fh.write(new)
+        cleaned.append(path)
+
+    for path in cleaned:
+        print(f"pre-commit: cleared saved outputs from {path}", file=sys.stderr)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
