@@ -1,0 +1,10 @@
+{
+  "editor.inlineSuggest.enabled": false,
+  "github.copilot.editor.enableAutoCompletions": false,
+  "github.copilot.enable": {
+    "*": false,
+    "python": false,
+    "jupyter": false
+  },
+  "github.copilot.nextEditSuggestions.enabled": false
+}
